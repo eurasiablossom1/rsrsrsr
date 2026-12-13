@@ -7,12 +7,13 @@ async function sendTelegramMessage(chatId, text) {
     return;
   }
 
-  const url = `https://telegram.org{token}/sendMessage`;
+  const host = "api.telegram.org";
+  const endpoint = "https://" + host + "/bot" + token + "/sendMessage";
 
   try {
-    await axios.post(url, {
+    await axios.post(endpoint, {
       chat_id: chatId,
-      text
+      text: typeof text === "string" ? text : String(text)
     });
   } catch (err) {
     console.error("[telegram] Failed to send message:", err.response?.data || err.message);
