@@ -45,6 +45,13 @@ function markBooked(dateKey, timeLabel) {
   bookedSlots.get(dateKey).add(timeLabel);
 }
 
+/** Atomically checks availability and books the slot if still open. */
+function tryBook(dateObj, timeLabel) {
+  if (isSlotBlocked(dateObj, timeLabel)) return false;
+  markBooked(toDateKey(dateObj), timeLabel);
+  return true;
+}
+
 /** Cancels a confirmed booking, freeing the slot back up. */
 function unbook(dateKey, timeLabel) {
   bookedSlots.get(dateKey)?.delete(timeLabel);
@@ -78,6 +85,7 @@ module.exports = {
   toggleSlot,
   getBlockedSlotsForDate,
   markBooked,
+  tryBook,
   unbook,
   isBooked,
   getBookedSlotsForDate,

@@ -22,7 +22,7 @@ module.exports = {
   ],
 
   property_inquiry: [
-    "property", "listing", "house", "condo", "condominium", "lot",
+    "property", "listing", "house", "condo", "condominium",
     "townhouse", "unit", "available", "inquire", "interested",
     "bahay", "look", "hanap", "gusto", "meron", "may", "search",
     "browse", "options", "choice"

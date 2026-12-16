@@ -37,6 +37,10 @@ function buildKeywordIndex() {
   return index;
 }
 
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 const KEYWORD_INDEX = buildKeywordIndex();
 
 /**
@@ -52,9 +56,10 @@ function matchMessage(message) {
   for (const entry of KEYWORD_INDEX) {
     const phrase = entry.phrase.toLowerCase();
 
-    // 1) Exact substring match — handles multi-word phrases like
-    //    "house and lot" verbatim.
-    if (rawLower.includes(phrase)) {
+    // 1) Exact word-boundary match — handles single words and multi-word
+    //    phrases like "house and lot" without partial-word collisions.
+    const boundaryRegex = new RegExp(`\\b${escapeRegex(phrase)}\\b`, "i");
+    if (boundaryRegex.test(rawLower)) {
       matches.push({ ...entry, matchType: "exact" });
       continue;
     }
@@ -80,10 +85,6 @@ function matchMessage(message) {
   const rank = { exact: 0, normalized: 1, fuzzy: 2 };
   const seen = new Set();
   return matches
-    // Same matchType (e.g. two exact substring hits)? Prefer the more
-    // specific/longer phrase — e.g. "cancel my booking" should win
-    // over a shorter unrelated keyword like "book" that also happens
-    // to appear as a substring.
     .sort((a, b) => (rank[a.matchType] - rank[b.matchType]) || (b.phrase.length - a.phrase.length))
     .filter((m) => {
       const key = `${m.intent}:${m.subtype || ""}`;

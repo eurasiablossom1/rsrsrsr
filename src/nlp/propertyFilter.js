@@ -40,7 +40,9 @@ const FINANCING_PATTERNS = [
 ];
 
 function extractBudget(lowerMessage) {
-  const tokens = lowerMessage.replace(/[^\w\s.]/g, " ").split(/\s+/).filter(Boolean);
+  // Collapse thousands separators (e.g. "5,000,000" -> "5000000") before tokenizing
+  const withoutCommas = lowerMessage.replace(/(\d),(?=\d{3}\b)/g, "$1");
+  const tokens = withoutCommas.replace(/[^\w\s.]/g, " ").split(/\s+/).filter(Boolean);
 
   for (let i = 0; i < tokens.length; i++) {
     const numMatch = tokens[i].match(/^(\d+(?:\.\d+)?)([a-z]*)$/);
@@ -118,7 +120,7 @@ function scoreListing(listing, criteria) {
       score += WEIGHTS.location;
     }
   }
-  if (criteria.budget) {
+  if (criteria.budget && typeof listing.price === "number" && !Number.isNaN(listing.price)) {
     weightUsed += WEIGHTS.budget;
     if (listing.price <= criteria.budget) score += WEIGHTS.budget;
     else if (listing.price <= criteria.budget * 1.15) score += WEIGHTS.budget * 0.5;

@@ -36,6 +36,22 @@ const MONTH_MAP = {
 };
 const MONTH_NAMES_PATTERN = Object.keys(MONTH_MAP).sort((a, b) => b.length - a.length).join("|");
 
+/** Returns local midnight Date aligned to Asia/Manila (UTC+8) regardless of host server timezone. */
+function getManilaToday() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Manila",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(new Date());
+  const y = Number(parts.find((p) => p.type === "year").value);
+  const m = Number(parts.find((p) => p.type === "month").value) - 1;
+  const d = Number(parts.find((p) => p.type === "day").value);
+  const today = new Date(y, m, d);
+  today.setHours(0, 0, 0, 0);
+  return today;
+}
+
 function formatDateLabel(dateObj) {
   return `${DAY_NAMES[dateObj.getDay()]}, ${MONTH_NAMES[dateObj.getMonth()]} ${dateObj.getDate()}`;
 }
@@ -69,15 +85,6 @@ function parseDateFromText(text) {
   return null;
 }
 
-// Rule-based matching has no real language understanding — it can't
-// tell "morning works" from "not available in the morning" by itself.
-// This is a deliberate, narrow patch for that specific failure mode:
-// if a negation word appears anywhere in the message, we don't trust
-// any time-word match from it at all, and let the caller fall back to
-// asking again or parsing a date instead. It's a heuristic, not true
-// negation handling — an unrelated "no" elsewhere in a longer message
-// could still suppress a valid match, but for short scheduling replies
-// this avoids the much worse failure of silently booking the wrong slot.
 const NEGATION_PATTERN = /\b(not|walang|wala|hindi|huwag|'wag|dont|don't|no)\b/i;
 
 /** Extracts "Morning" or "Afternoon" from free text (typo-tolerant), or null. */
@@ -97,26 +104,27 @@ function parseTimeFromText(text) {
   return null;
 }
 
-/** Builds a midnight Date from {month, day, year?}. Rolls to next year if year omitted and the date already passed. */
+/** Builds a midnight Date from {month, day, year?}. Returns null if calendar date is invalid (e.g. Feb 30). */
 function buildDateObject({ month, day, year }) {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = getManilaToday();
 
   const y = year || today.getFullYear();
   let d = new Date(y, month, day);
   d.setHours(0, 0, 0, 0);
 
+  if (d.getMonth() !== month || d.getDate() !== day) return null;
+
   if (!year && d < today) {
     d = new Date(y + 1, month, day);
     d.setHours(0, 0, 0, 0);
+    if (d.getMonth() !== month || d.getDate() !== day) return null;
   }
   return d;
 }
 
 /** Whether a date can be booked at all (ignores specific AM/PM slot availability). */
 function isDateBookable(dateObj) {
-  const tomorrow = new Date();
-  tomorrow.setHours(0, 0, 0, 0);
+  const tomorrow = getManilaToday();
   tomorrow.setDate(tomorrow.getDate() + 1);
 
   if (dateObj < tomorrow) return false;
@@ -132,8 +140,7 @@ function getAvailableTimeSlots(dateObj) {
 
 /** Finds the nearest bookable date on/after `fromDate` (or tomorrow, whichever is later). */
 function findNearestAvailableDate(fromDate) {
-  const tomorrow = new Date();
-  tomorrow.setHours(0, 0, 0, 0);
+  const tomorrow = getManilaToday();
   tomorrow.setDate(tomorrow.getDate() + 1);
 
   const cursor = new Date(Math.max(fromDate.getTime(), tomorrow.getTime()));

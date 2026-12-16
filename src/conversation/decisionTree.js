@@ -23,26 +23,22 @@ const {
   findNearestAvailableDate,
   formatDateLabel
 } = require("../utils/calendar");
-const { toDateKey, markBooked, unbook } = require("../utils/blockedDates");
+const { toDateKey, tryBook, unbook } = require("../utils/blockedDates");
 const { logInteraction } = require("../utils/logger");
 
-// Used ONLY for greeting/chit-chat/unmatched messages — see llm.js.
-// Falls back to a static varied phrasing if the LLM is unavailable,
-// disabled, or fails, so the bot always works even with zero LLM
-// dependency.
 async function naturalOrStatic(rawMessage, fallbackKey, contextHint) {
   const llmReply = await getSmallTalkReply(rawMessage, contextHint);
   return llmReply || pick(fallbackKey);
 }
 
-// Built from the live listings data (properties.csv) instead of a
-// hardcoded list, so new cities in the sheet are picked up for free.
 function getKnownLocations() {
   return [...new Set(getAllListings().map((l) => l.location))];
 }
 
 function formatPeso(amount) {
-  return `₱${amount.toLocaleString("en-PH")}`;
+  return typeof amount === "number" && !Number.isNaN(amount)
+    ? `₱${amount.toLocaleString("en-PH")}`
+    : "Price upon request";
 }
 
 function describeListing(listing, index) {
@@ -115,10 +111,9 @@ async function routeMessage(session, rawMessage, intent) {
   }
 }
 
+const SEARCH_INTENTS = ["property_inquiry", "schedule_viewing", "location", "budget", "property_type"];
+
 async function handleIdle(session, rawMessage, intent) {
-  // If they just finished booking a viewing, give the LLM a heads-up
-  // so it doesn't reset to "what are you looking for" on casual
-  // replies like "ok" or "thanks" — only consumed once.
   const justBooked = session.justBooked;
   if (justBooked) session.justBooked = false;
 
@@ -127,7 +122,11 @@ async function handleIdle(session, rawMessage, intent) {
     return naturalOrStatic(rawMessage, "greeting");
   }
 
-  if (["property_inquiry", "location", "budget", "property_type"].includes(intent)) {
+  const extracted = extractCriteria(rawMessage, getKnownLocations());
+  if (
+    ["property_inquiry", "location", "budget", "property_type"].includes(intent) ||
+    Object.keys(extracted).length > 0
+  ) {
     session.state = "collecting_criteria";
     return handleCollectingCriteria(session, rawMessage, intent);
   }
@@ -144,8 +143,6 @@ async function handleIdle(session, rawMessage, intent) {
   return naturalOrStatic(rawMessage, "fallback", contextHint);
 }
 
-const SEARCH_INTENTS = ["property_inquiry", "schedule_viewing", "location", "budget", "property_type"];
-
 async function handleCollectingCriteria(session, rawMessage, intent) {
   const newCriteria = extractCriteria(rawMessage, getKnownLocations());
   session.criteria = { ...session.criteria, ...newCriteria };
@@ -153,9 +150,6 @@ async function handleCollectingCriteria(session, rawMessage, intent) {
   const { type, location, budget } = session.criteria;
 
   if (!type && !location && !budget) {
-    // They clearly signaled they want to search (e.g. "looking for one")
-    // but gave no specifics — ask directly instead of letting the LLM
-    // improvise a misleading "pulling up options" reply.
     if (SEARCH_INTENTS.includes(intent)) return pick("askType");
     return naturalOrStatic(rawMessage, "fallback");
   }
@@ -180,15 +174,8 @@ async function handleCollectingCriteria(session, rawMessage, intent) {
     `or say "search again" to change your criteria.`
   );
 }
-
-function handleShowingResults(session, rawMessage, intent) {
+async function handleShowingResults(session, rawMessage, intent) {
   const lower = rawMessage.toLowerCase().trim();
-
-  if (/search again|different|change/.test(lower)) {
-    session.state = "collecting_criteria";
-    session.criteria = {};
-    return "No problem! Let's start over — what type, budget, and location are you looking for?";
-  }
 
   const numberMatch = lower.match(/\b([1-9])\b/);
   if (numberMatch) {
@@ -205,6 +192,22 @@ function handleShowingResults(session, rawMessage, intent) {
         `What date would you like to visit, and morning or afternoon? (e.g. "September 20 morning")`
       );
     }
+  }
+
+  const extracted = extractCriteria(rawMessage, getKnownLocations());
+  if (
+    (SEARCH_INTENTS.includes(intent) && intent !== "schedule_viewing") ||
+    Object.keys(extracted).length > 0
+  ) {
+    session.state = "collecting_criteria";
+    session.criteria = {};
+    return handleCollectingCriteria(session, rawMessage, intent);
+  }
+
+  if (intent === "deny" || /search again|different|change|none/.test(lower)) {
+    session.state = "collecting_criteria";
+    session.criteria = {};
+    return "No problem! Let's start over — what type, budget, and location are you looking for?";
   }
 
   if (intent === "schedule_viewing") {
@@ -247,6 +250,10 @@ function handleAwaitingDate(session, rawMessage) {
     }
 
     const candidate = buildDateObject(parsed);
+    if (!candidate) {
+      return `That doesn't seem to be a real calendar date. Could you double-check and send a valid date?`;
+    }
+
     if (!isDateBookable(candidate)) {
       const reason = candidate.getDay() === 0
         ? `we're closed Sundays, so ${formatDateLabel(candidate)} won't work.`
@@ -302,9 +309,6 @@ function handleAwaitingTime(session, rawMessage) {
     return "Perfect. Lastly, could you share a contact number so our agent can confirm the appointment?";
   }
 
-  // Not a time — they may be giving a different date instead (e.g.
-  // after being told their preferred slot is taken). Re-run date
-  // handling so this isn't a dead end.
   if (parseDateFromText(rawMessage)) {
     return handleAwaitingDate(session, rawMessage);
   }
@@ -314,7 +318,7 @@ function handleAwaitingTime(session, rawMessage) {
 
 function looksLikeContact(text) {
   const digits = text.replace(/\D/g, "");
-  return digits.length >= 7; // loose phone-number heuristic
+  return digits.length >= 7;
 }
 
 async function handleAwaitingContact(session, rawMessage) {
@@ -322,16 +326,14 @@ async function handleAwaitingContact(session, rawMessage) {
     return `That doesn't look like a valid contact number — could you share your mobile number (e.g. 09XXXXXXXXX)?`;
   }
 
+  if (!tryBook(session.viewing.dateObj, session.viewing.time)) {
+    session.state = "awaiting_date";
+    return `Sorry, ${session.viewing.date} (${session.viewing.time}) was just taken or blocked. Could you pick another date or time?`;
+  }
+
   session.viewing.contact = rawMessage.trim();
-
-  // Mark this slot as taken so it disappears for other buyers and
-  // shows up on the agent's /admin calendar as booked.
   const dateKey = toDateKey(session.viewing.dateObj);
-  markBooked(dateKey, session.viewing.time);
 
-  // Best-effort: push to Google Calendar if configured. Never blocks
-  // the confirmation — if it's not set up or fails, the viewing is
-  // still recorded in the chat + system log.
   const calendarResult = await createViewingEvent({
     propertyLabel: session.viewing.propertyLabel,
     location: session.viewing.propertyLocation,
@@ -352,8 +354,6 @@ async function handleAwaitingContact(session, rawMessage) {
     `Our agent will reach out shortly to confirm. Thank you! ` +
     `(Say "cancel my booking" anytime if your plans change.)`;
 
-  // Remembered so a later "cancel my booking" in THIS conversation
-  // knows exactly what to undo.
   session.lastBooking = {
     propertyLabel: session.viewing.propertyLabel,
     dateLabel: session.viewing.date,
