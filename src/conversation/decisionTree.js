@@ -15,6 +15,7 @@ const { pick } = require("../data/responses");
 const { getSmallTalkReply } = require("../services/llm");
 const { createViewingEvent, deleteViewingEvent } = require("../services/googleCalendar");
 const {
+  getManilaToday,
   parseDateFromText,
   parseTimeFromText,
   buildDateObject,
@@ -255,9 +256,20 @@ function handleAwaitingDate(session, rawMessage) {
     }
 
     if (!isDateBookable(candidate)) {
-      const reason = candidate.getDay() === 0
-        ? `we're closed Sundays, so ${formatDateLabel(candidate)} won't work.`
-        : `${formatDateLabel(candidate)} isn't available.`;
+      const today = getManilaToday();
+      const tomorrow = new Date(today);
+      tomorrow.setDate(tomorrow.getDate() + 1);
+
+      let reason;
+      if (candidate < today) {
+        reason = `${formatDateLabel(candidate)} has already passed.`;
+      } else if (candidate < tomorrow) {
+        reason = `same-day viewings aren't available — we can only schedule starting tomorrow.`;
+      } else if (candidate.getDay() === 0) {
+        reason = `we're closed Sundays, so ${formatDateLabel(candidate)} won't work.`;
+      } else {
+        reason = `${formatDateLabel(candidate)} isn't available.`;
+      }
       return suggestAlternative(session, candidate, reason);
     }
 

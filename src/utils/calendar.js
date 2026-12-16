@@ -53,7 +53,9 @@ function getManilaToday() {
 }
 
 function formatDateLabel(dateObj) {
-  return `${DAY_NAMES[dateObj.getDay()]}, ${MONTH_NAMES[dateObj.getMonth()]} ${dateObj.getDate()}`;
+  const currentYear = getManilaToday().getFullYear();
+  const base = `${DAY_NAMES[dateObj.getDay()]}, ${MONTH_NAMES[dateObj.getMonth()]} ${dateObj.getDate()}`;
+  return dateObj.getFullYear() !== currentYear ? `${base}, ${dateObj.getFullYear()}` : base;
 }
 
 /** Extracts {month, day, year?} from free text, or null if no date found. */
@@ -92,7 +94,6 @@ function parseTimeFromText(text) {
   const lower = text.toLowerCase();
   if (NEGATION_PATTERN.test(lower)) return null;
 
-  // am/pm are too short to fuzzy-match safely, so check these literally first.
   if (/\bam\b|\ba\.m\.?\b/.test(lower)) return "Morning";
   if (/\bpm\b|\bp\.m\.?\b/.test(lower)) return "Afternoon";
 
@@ -104,21 +105,15 @@ function parseTimeFromText(text) {
   return null;
 }
 
-/** Builds a midnight Date from {month, day, year?}. Returns null if calendar date is invalid (e.g. Feb 30). */
+/** Builds a midnight Date from {month, day, year?}. Defaults to the current year so past dates are flagged instead of silently rolling over. */
 function buildDateObject({ month, day, year }) {
   const today = getManilaToday();
-
   const y = year || today.getFullYear();
-  let d = new Date(y, month, day);
+
+  const d = new Date(y, month, day);
   d.setHours(0, 0, 0, 0);
 
   if (d.getMonth() !== month || d.getDate() !== day) return null;
-
-  if (!year && d < today) {
-    d = new Date(y + 1, month, day);
-    d.setHours(0, 0, 0, 0);
-    if (d.getMonth() !== month || d.getDate() !== day) return null;
-  }
   return d;
 }
 
@@ -156,6 +151,7 @@ function findNearestAvailableDate(fromDate) {
 }
 
 module.exports = {
+  getManilaToday,
   parseDateFromText,
   parseTimeFromText,
   buildDateObject,
